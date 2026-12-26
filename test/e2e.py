@@ -53,6 +53,13 @@ with sync_playwright() as p:
         info.value.save_as(work / target)
         return base64.b64encode((work / target).read_bytes()).decode()
 
+    # 强加密：经过加密、下载、还原后逐字节一致
+    page.fill('#pass', 'password123')
+    run(source, '#scramble', 'sealed.png')
+    run(work / 'sealed.png', '#restore', 'opened.png')
+    assert (work / 'opened.png').read_bytes() == source.read_bytes()
+    (work / 'sealed.png').rename('shot-sealed.png')
+    page.select_option('#mode', 'puzzle')
     page.fill('#pass', 'secret')
     for png, ext, limit in ((False, 'jpg', 6), (True, 'png', 0)):
         page.set_checked('#png', png)
@@ -64,6 +71,7 @@ with sync_playwright() as p:
         (work / ('mixed.' + ext)).rename(pathlib.Path('shot-mixed.' + ext))
     # 一次粘贴两张，再拖入两张（其中一个是坏文件），应当累加并逐张处理
     page.reload()
+    page.select_option('#mode', 'puzzle')
     send = """([kind, data, names]) => {
         const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
         const transfer = new DataTransfer();
@@ -79,7 +87,7 @@ with sync_playwright() as p:
     page.evaluate(send, ['drop', original, ['c.png', 'bad.png']])
     expect(page.locator('#chosen')).to_have_text('已添加 4 张')
     page.click('#scramble')
-    expect(page.locator('#status')).to_contain_text('打乱完成 3 张，失败 1 张', timeout=60000)
+    expect(page.locator('#status')).to_contain_text('加密完成 3 张，失败 1 张', timeout=60000)
     expect(page.locator('#results figure')).to_have_count(3)
     downloads = []
     page.on('download', lambda d: downloads.append(d.suggested_filename))

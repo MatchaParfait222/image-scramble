@@ -72,15 +72,30 @@
     return context.getImageData(0, 0, canvas.width, canvas.height);
   }
 
-  async function convert(file, mode, password, type) {
+  // 处理一张图，返回结果文件和扩展名
+  async function convert(file, mode, password) {
+    const strong = $('mode').value === 'strong';
+    if (mode === 'restore') {
+      const opened = await Seal.decrypt(new Uint8Array(await file.arrayBuffer()), password);
+      if (opened) {
+        // 内容可能来自他人：只允许图片类型，扩展名只取字母数字
+        const type = /^image\/[\w.+-]+$/.test(opened.type) ? opened.type : 'application/octet-stream';
+        const ext = (/\.([A-Za-z0-9]{1,8})$/.exec(opened.name) || [])[1] || (type.split('/')[1] || '').replace(/\W.*/, '') || 'png';
+        return { blob: new Blob([opened.data], { type }), ext };
+      }
+    } else if (strong) {
+      const data = new Uint8Array(await file.arrayBuffer());
+      return { blob: await Seal.encrypt(data, file.name, file.type, password), ext: 'png' };
+    }
     const out = await Scramble[mode](await read(file, mode !== 'restore'), password);
     const canvas = document.createElement('canvas');
     canvas.width = out.width;
     canvas.height = out.height;
     canvas.getContext('2d').putImageData(new ImageData(out.data, out.width, out.height), 0, 0);
+    const type = $('png').checked ? 'image/png' : 'image/jpeg';
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, 0.95));
     if (!blob) throw new Error('图片太大，导出失败');
-    return blob;
+    return { blob, ext: type === 'image/png' ? 'png' : 'jpg' };
   }
 
   function showResult(blob, name, label) {
@@ -90,6 +105,7 @@
     const img = document.createElement('img');
     img.src = url;
     img.alt = label;
+    img.onerror = () => { img.hidden = true; }; // 浏览器显示不了的格式仍可下载
     const link = document.createElement('a');
     link.className = 'button save';
     link.href = url;
@@ -107,17 +123,16 @@
     busy = true;
     showQueue();
     const restoring = mode === 'restore';
-    const action = restoring ? '还原' : '打乱';
+    const action = restoring ? '还原' : '加密';
     const password = $('pass').value;
-    const type = $('png').checked ? 'image/png' : 'image/jpeg';
     const stamp = Date.now();
     const failed = [];
     for (let i = 0; i < queue.length; i++) {
       status(`处理中 ${i + 1}/${queue.length}…`);
       try {
-        const blob = await convert(queue[i].file, mode, password, type);
+        const { blob, ext } = await convert(queue[i].file, mode, password);
         // 文件名不带原名，避免泄露内容
-        const name = `${restoring ? 'restored' : 'img'}-${stamp}-${i + 1}.${type === 'image/png' ? 'png' : 'jpg'}`;
+        const name = `${restoring ? 'restored' : 'img'}-${stamp}-${i + 1}.${ext}`;
         showResult(blob, name, queue[i].label);
       } catch (error) {
         failed.push(`${queue[i].label}：${error.message}`); // 一张失败不影响其他
@@ -128,6 +143,11 @@
     $('save-all').hidden = urls.length < 2;
     status(`${action}完成 ${urls.length} 张` + (failed.length ? `，失败 ${failed.length} 张\n${failed.join('\n')}` : ''), failed.length);
   }
+
+  $('mode').addEventListener('change', () => {
+    $('png-option').hidden = $('mode').value === 'strong';
+    clearResults();
+  });
 
   $('file').addEventListener('change', () => {
     add([...$('file').files]);

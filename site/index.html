@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>图片打乱与还原</title>
+<title>图片加密与还原</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
-  <h1>图片打乱与还原</h1>
+  <h1>图片加密与还原</h1>
   <p class="note">图片只在你的浏览器里处理，不上传、不保存。</p>
   <section>
     <label id="drop" class="drop">
@@ -19,19 +19,26 @@
     </label>
     <ul id="queue"></ul>
     <button id="clear" type="button" hidden>清空列表</button>
-    <label>密码（可选，但建议填）<input id="pass" type="password" autocomplete="off" placeholder="不填的话，任何人用本网站都能还原"></label>
-    <label><input id="png" type="checkbox"> 导出 PNG（无损，文件大很多）</label>
+    <label>方式
+      <select id="mode">
+        <option value="strong" selected>强加密（推荐）：噪点图，须按原文件发送</option>
+        <option value="puzzle">打乱方块：较能经受压缩，但能被拼图算法复原</option>
+      </select>
+    </label>
+    <label>密码<input id="pass" type="password" autocomplete="off" placeholder="强加密至少 8 位，越长越安全"></label>
+    <label id="png-option" hidden><input id="png" type="checkbox"> 导出 PNG（无损，文件大很多）</label>
     <div class="row">
-      <button id="scramble" type="button">打乱</button>
+      <button id="scramble" type="button">加密</button>
       <button id="restore" type="button">还原</button>
     </div>
     <p id="status" role="status"></p>
     <button id="save-all" type="button" hidden>全部保存</button>
     <div id="results"></div>
   </section>
-  <p class="note">发送打乱后的图片时请选“原图”或当文件发送。图片被缩放或裁剪后无法还原。这是遮挡肉眼的打乱，不是高强度加密，机密内容请勿依赖它。</p>
+  <p class="note">强加密的图片必须当文件发送，任何重新压缩都会使它无法还原。打乱方块只能挡住肉眼，请勿用于机密内容。</p>
 </main>
 <script src="scramble.js"></script>
+<script src="seal.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

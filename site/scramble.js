@@ -1,13 +1,15 @@
-// 把图片切成 24×24 的小块，随机换位、旋转、翻转、反色。
+// 把图片切成 8×8 的小块，随机换位、旋转、翻转、反色、调换颜色通道。
 // 每个小块外面加 4 像素缓冲边（复制边缘像素），压缩时相邻块的渗色落在缓冲边里，还原时丢弃。
 // 输出图最上面几行是黑白方块组成的文件头。读取时按相对位置采样，所以整体缩放后仍能还原。
 // 图像数据按 {data, width, height} 处理。
 (function (root) {
   'use strict';
-  const BLOCK = 24, MARGIN = 4, CELL = BLOCK + MARGIN * 2; // 32，与 JPEG 的 8/16 网格对齐
-  const MAGIC = 0x5c32;
+  const BLOCK = 8, MARGIN = 4, CELL = BLOCK + MARGIN * 2; // 16，与 JPEG 的网格对齐
+  const MAGIC = 0x5c33;
   const FIELDS = 7; // 标记、宽、高、随机数(2)、密码校验、校验和，各 16 bit
   const MIN_COLS = 8;
+
+  const PERMS = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
 
   const blank = (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4).fill(255) });
 
@@ -49,11 +51,11 @@
     return out;
   }
 
-  // 实际打乱时用的尺寸：小图放大（更耐压缩），超大图缩小（输出不超过约 1600 万像素）
+  // 实际打乱时用的尺寸：小图放大（更耐压缩），超大图缩小。输出长宽是它的 2 倍
   function workSize(width, height) {
     const long = Math.max(width, height);
-    let scale = Math.min(Math.max(long, 960), 3000) / long;
-    scale = Math.min(scale, Math.sqrt(8e6 / (width * height)));
+    let scale = Math.min(Math.max(long, 960), 2048) / long;
+    scale = Math.min(scale, Math.sqrt(4e6 / (width * height)));
     return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
   }
 
@@ -82,7 +84,7 @@
       const j = random[i] % (i + 1);
       [order[i], order[j]] = [order[j], order[i]];
     }
-    return { order, ops: Array.from({ length: n }, (_, i) => random[n + i] % 16) }; // 8 种朝向 × 是否反色
+    return { order, ops: Array.from({ length: n }, (_, i) => random[n + i] % 96) }; // 8 种朝向 × 2 反色 × 6 通道顺序
   }
 
   // 块内坐标 (x, y) 经 op 旋转翻转后的位置
@@ -93,8 +95,13 @@
     return [u, v];
   }
 
-  function copy(src, s, dst, d, invert) {
-    for (let c = 0; c < 3; c++) dst.data[d + c] = invert ? 255 - src.data[s + c] : src.data[s + c];
+  // 按 op 反色并调换通道地复制一个像素；reverse 时做逆操作
+  function copy(src, s, dst, d, op, reverse) {
+    const invert = op & 8, perm = PERMS[op >> 4];
+    for (let c = 0; c < 3; c++) {
+      const value = src.data[s + (reverse ? c : perm[c])];
+      dst.data[d + (reverse ? perm[c] : c)] = invert ? 255 - value : value;
+    }
   }
 
   const checksum = (fields) => fields.reduce((sum, v) => (Math.imul(sum, 31) + v) & 0xffff, 7);
@@ -119,12 +126,13 @@
         for (let x = 0; x < BLOCK; x++) {
           const [u, v] = turn(x, y, op);
           const s = (Math.min(h - 1, fy + y) * w + Math.min(w - 1, fx + x)) * 4;
-          copy(work, s, tile, (v * BLOCK + u) * 4, op & 8);
+          copy(work, s, tile, (v * BLOCK + u) * 4, op, false);
         }
       }
       for (let y = 0; y < CELL; y++) {
         for (let x = 0; x < CELL; x++) {
-          copy(tile, (inside(y) * BLOCK + inside(x)) * 4, out, ((ty + y) * out.width + tx + x) * 4);
+          const s = (inside(y) * BLOCK + inside(x)) * 4;
+          out.data.set(tile.data.subarray(s, s + 3), ((ty + y) * out.width + tx + x) * 4);
         }
       }
     }
@@ -195,7 +203,7 @@
       for (let y = 0; y < BLOCK && fy + y < h; y++) {
         for (let x = 0; x < BLOCK && fx + x < w; x++) {
           const [u, v] = turn(x, y, op);
-          copy(src, ((ty + v) * src.width + tx + u) * 4, work, ((fy + y) * w + fx + x) * 4, op & 8);
+          copy(src, ((ty + v) * src.width + tx + u) * 4, work, ((fy + y) * w + fx + x) * 4, op, true);
         }
       }
     }

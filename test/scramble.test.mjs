@@ -23,7 +23,7 @@ for (const [width, height] of [[960, 720], [1001, 705], [1920, 1080]]) {
 for (const [width, height] of [[1, 1], [37, 53], [10, 900], [5000, 300]]) {
   test(`特殊尺寸可还原 ${width}×${height}`, async () => {
     const out = await restore(await scramble(image(width, height), ''), '');
-    assert.ok(out.width >= Math.min(width, 3000) && out.height >= 1);
+    assert.ok(out.width >= Math.min(width, 2048) && out.height >= 1);
   });
 }
 

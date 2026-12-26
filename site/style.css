@@ -9,4 +9,8 @@ button, .button { font: inherit; padding: 6px 24px; border: 1px solid #8888; bor
 .error { color: #dc2626; }
 .note { opacity: .8; }
 img { max-width: 100%; }
+.drop { display: block; border: 2px dashed #8888; border-radius: 8px; padding: 32px 16px; text-align: center; cursor: pointer; }
+.drop input { display: block; margin: 8px auto 0; max-width: 100%; }
+.drop strong { display: block; overflow-wrap: anywhere; }
+body.over .drop { border-color: #3b82f6; background: #3b82f622; }
 [hidden] { display: none !important; }

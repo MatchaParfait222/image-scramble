@@ -61,6 +61,21 @@ with sync_playwright() as p:
         print(ext, '平均像素误差', round(error, 2))
         assert error <= limit, error
         (work / ('mixed.' + ext)).rename(pathlib.Path('shot-mixed.' + ext))
+    # 拖入和粘贴
+    for kind in ('drop', 'paste'):
+        page.reload()
+        page.evaluate("""([kind, data]) => {
+            const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+            const transfer = new DataTransfer();
+            transfer.items.add(new File([bytes], 'b.png', { type: 'image/png' }));
+            const event = kind === 'drop'
+              ? new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true })
+              : new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true });
+            document.body.dispatchEvent(event);
+        }""", [kind, original])
+        expect(page.locator('#chosen')).to_contain_text('已选择')
+        page.click('#scramble')
+        expect(page.locator('#status')).to_contain_text('打乱完成')
     source.rename('shot-original.png')
     assert not errors, errors
     browser.close()

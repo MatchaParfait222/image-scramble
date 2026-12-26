@@ -3,6 +3,7 @@
   const $ = (id) => document.getElementById(id);
   const MAX_PIXELS = 16000000; // 手机浏览器的画布上限附近
   let url = null;
+  let file = null; // 当前图片：来自选择、拖入或粘贴
 
   function status(message, isError) {
     $('status').textContent = message;
@@ -41,7 +42,6 @@
   }
 
   async function run(mode) {
-    const file = $('file').files[0];
     clear();
     if (!file) return status('请先选择一张图片', true);
     $('scramble').disabled = $('restore').disabled = true;
@@ -69,7 +69,44 @@
     }
   }
 
-  $('file').addEventListener('change', clear);
+  function choose(f, label) {
+    if (!f) return;
+    file = f;
+    clear();
+    $('chosen').textContent = '已选择：' + (label || f.name);
+  }
+
+  $('file').addEventListener('change', () => {
+    choose($('file').files[0]);
+    $('file').value = ''; // 允许再次选择同一个文件
+  });
+
+  // 整个页面都可以拖放
+  const hasFiles = (e) => e.dataTransfer.types.includes('Files');
+  for (const type of ['dragenter', 'dragover']) {
+    document.addEventListener(type, (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      document.body.classList.add('over');
+    });
+  }
+  document.addEventListener('dragleave', (e) => {
+    if (!e.relatedTarget) document.body.classList.remove('over');
+  });
+  document.addEventListener('drop', (e) => {
+    document.body.classList.remove('over');
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    choose(e.dataTransfer.files[0]);
+  });
+
+  // 粘贴图片；剪贴板里只有文字时不干预（例如往密码框粘贴）
+  document.addEventListener('paste', (e) => {
+    const pasted = e.clipboardData.files[0];
+    if (!pasted) return;
+    e.preventDefault();
+    choose(pasted, '剪贴板里的图片');
+  });
   $('scramble').addEventListener('click', () => run('scramble'));
   $('restore').addEventListener('click', () => run('restore'));
 })();

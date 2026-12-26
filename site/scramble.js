@@ -113,7 +113,7 @@
       if (Math.max(8, Math.ceil(width / size)) !== cols || Math.ceil(height / size) !== rows) continue;
       return { size, cols, rows, top, width, height, check, nonce: ((high << 16) | low) >>> 0 };
     }
-    throw new Error('认不出这张图：它不是本站打乱的，或者被缩放、裁剪过');
+    throw new Error('认不出这张图：它不是本站生成的，或者被裁剪、缩放、压缩得过多');
   }
 
   async function restore(image, password) {

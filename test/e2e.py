@@ -59,6 +59,22 @@ with sync_playwright() as p:
     run(work / 'sealed.png', '#restore', 'opened.png')
     assert (work / 'opened.png').read_bytes() == source.read_bytes()
     (work / 'sealed.png').rename('shot-sealed.png')
+    # 抗压缩、抗缩放加密：用画布模拟聊天软件的缩放和再压缩
+    TRANSFORM = """async ([data, scale, quality]) => {
+      const img = await createImageBitmap(await (await fetch('data:image/jpeg;base64,' + data)).blob());
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', quality).split(',')[1];
+    }"""
+    for method, scale, quality in (('robust', 1, 0.7), ('robust', 0.8, 0.8), ('robust-high', 0.5, 0.7)):
+        page.select_option('#mode', method)
+        sent = run(source, '#scramble', 'robust.jpg')
+        (work / 'received.jpg').write_bytes(base64.b64decode(helper.evaluate(TRANSFORM, [sent, scale, quality])))
+        out = run(work / 'received.jpg', '#restore', 'back.bin')
+        print(method, scale, quality, page.inner_text('#status'), len(base64.b64decode(out)))
+        assert page.locator('#results img').evaluate('i => i.decode().then(() => i.naturalWidth)') > 200
+    (work / 'robust.jpg').rename('shot-robust.jpg')
     page.select_option('#mode', 'puzzle')
     page.fill('#pass', 'secret')
     for png, ext, limit in ((False, 'jpg', 6), (True, 'png', 0)):

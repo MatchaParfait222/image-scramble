@@ -49,18 +49,23 @@
     showQueue();
   }
 
-  // 读取像素；limit 为 true 时把超大图缩小（还原时绝不能缩放）
-  async function read(file, limit) {
+  async function load(file) {
     const source = URL.createObjectURL(file);
     const img = new Image();
     try {
       img.src = source;
       await img.decode();
+      return img;
     } catch {
       throw new Error('浏览器打不开这张图片');
     } finally {
       URL.revokeObjectURL(source);
     }
+  }
+
+  // 读取像素；limit 为 true 时把超大图缩小（还原时绝不能缩放）
+  async function read(file, limit) {
+    const img = await load(file);
     const scale = limit ? Math.min(1, Math.sqrt(MAX_PIXELS / (img.naturalWidth * img.naturalHeight))) : 1;
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.floor(img.naturalWidth * scale));
@@ -72,30 +77,52 @@
     return context.getImageData(0, 0, canvas.width, canvas.height);
   }
 
-  // 处理一张图，返回结果文件和扩展名
-  async function convert(file, mode, password) {
-    const strong = $('mode').value === 'strong';
-    if (mode === 'restore') {
-      const opened = await Seal.decrypt(new Uint8Array(await file.arrayBuffer()), password);
-      if (opened) {
-        // 内容可能来自他人：只允许图片类型，扩展名只取字母数字
-        const type = /^image\/[\w.+-]+$/.test(opened.type) ? opened.type : 'application/octet-stream';
-        const ext = (/\.([A-Za-z0-9]{1,8})$/.exec(opened.name) || [])[1] || (type.split('/')[1] || '').replace(/\W.*/, '') || 'png';
-        return { blob: new Blob([opened.data], { type }), ext };
-      }
-    } else if (strong) {
-      const data = new Uint8Array(await file.arrayBuffer());
-      return { blob: await Seal.encrypt(data, file.name, file.type, password), ext: 'png' };
-    }
-    const out = await Scramble[mode](await read(file, mode !== 'restore'), password);
+  async function paint(out) {
     const canvas = document.createElement('canvas');
     canvas.width = out.width;
     canvas.height = out.height;
     canvas.getContext('2d').putImageData(new ImageData(out.data, out.width, out.height), 0, 0);
     const type = $('png').checked ? 'image/png' : 'image/jpeg';
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, 0.95));
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, 0.92));
     if (!blob) throw new Error('图片太大，导出失败');
     return { blob, ext: type === 'image/png' ? 'png' : 'jpg' };
+  }
+
+  // 解密出的内容可能来自他人：只允许图片类型，扩展名只取字母数字
+  function restored(data, mime, name) {
+    const type = /^image\/[\w.+-]+$/.test(mime) ? mime : 'application/octet-stream';
+    const ext = (/\.([A-Za-z0-9]{1,8})$/.exec(name || '') || [])[1] || (type.split('/')[1] || '').replace(/\W.*/, '') || 'bin';
+    return { blob: new Blob([data], { type }), ext };
+  }
+
+  // 处理一张图，返回结果文件、扩展名和可选的说明
+  async function convert(file, mode, password) {
+    const method = $('mode').value;
+    if (mode === 'restore') { // 自动识别三种方式
+      const sealed = await Seal.decrypt(new Uint8Array(await file.arrayBuffer()), password);
+      if (sealed) return restored(sealed.data, sealed.type, sealed.name);
+      const pixels = await read(file, false);
+      const robust = await Robust.decrypt(pixels, password);
+      if (robust) return restored(robust.data, robust.type);
+      return paint(await Scramble.restore(pixels, password));
+    }
+    if (method === 'strong') {
+      const data = new Uint8Array(await file.arrayBuffer());
+      return { blob: await Seal.encrypt(data, file.name, file.type, password), ext: 'png' };
+    }
+    if (method === 'puzzle') return paint(await Scramble.scramble(await read(file, true), password));
+    if (password.length < 8) throw new Error('加密需要至少 8 个字符的密码');
+    const img = await load(file);
+    const plan = Robust.layout(img.naturalWidth || 512, img.naturalHeight || 512, method === 'robust-high' ? 'high' : 'normal');
+    let content = file;
+    let note = '可原样还原';
+    if (file.size > plan.capacity || !file.type.startsWith('image/')) {
+      const small = await fit(img, plan.capacity);
+      content = small.blob;
+      note = `还原后为 ${small.width}×${small.height}`;
+    }
+    const data = new Uint8Array(await content.arrayBuffer());
+    return { ...(await paint(await Robust.encrypt(data, content.type, password, plan))), note };
   }
 
   function showResult(blob, name, label) {
@@ -130,10 +157,10 @@
     for (let i = 0; i < queue.length; i++) {
       status(`处理中 ${i + 1}/${queue.length}…`);
       try {
-        const { blob, ext } = await convert(queue[i].file, mode, password);
+        const { blob, ext, note } = await convert(queue[i].file, mode, password);
         // 文件名不带原名，避免泄露内容
         const name = `${restoring ? 'restored' : 'img'}-${stamp}-${i + 1}.${ext}`;
-        showResult(blob, name, queue[i].label);
+        showResult(blob, name, queue[i].label + (note ? `（${note}）` : ''));
       } catch (error) {
         failed.push(`${queue[i].label}：${error.message}`); // 一张失败不影响其他
       }

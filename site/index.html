@@ -22,10 +22,12 @@
     <label>方式
       <select id="mode">
         <option value="strong" selected>强加密（推荐）：噪点图，须按原文件发送</option>
+        <option value="robust">抗压缩加密：扛得住 JPEG 再压缩，画质有所降低</option>
+        <option value="robust-high">抗缩放加密：还扛得住缩小一半，画质很低</option>
         <option value="puzzle">打乱方块：较能经受压缩，但能被拼图算法复原</option>
       </select>
     </label>
-    <label>密码<input id="pass" type="password" autocomplete="off" placeholder="强加密至少 8 位，越长越安全"></label>
+    <label>密码<input id="pass" type="password" autocomplete="off" placeholder="三种“加密”都要至少 8 位，越长越安全"></label>
     <label id="png-option" hidden><input id="png" type="checkbox"> 导出 PNG（无损，文件大很多）</label>
     <div class="row">
       <button id="scramble" type="button">加密</button>
@@ -35,10 +37,12 @@
     <button id="save-all" type="button" hidden>全部保存</button>
     <div id="results"></div>
   </section>
-  <p class="note">强加密的图片必须当文件发送，任何重新压缩都会使它无法还原。打乱方块只能挡住肉眼，请勿用于机密内容。</p>
+  <p class="note">强加密的图片必须当文件发送。抗压缩、抗缩放的图片可以当普通图片发送，但不能裁剪、加水印过多。打乱方块只能挡住肉眼，请勿用于机密内容。</p>
 </main>
 <script src="scramble.js"></script>
 <script src="seal.js"></script>
+<script src="robust.js"></script>
+<script src="fit.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

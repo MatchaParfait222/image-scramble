@@ -6,6 +6,10 @@ label { display: block; margin: 12px 0; }
 input[type=password] { box-sizing: border-box; width: 100%; font: inherit; padding: 8px; }
 button, .button { font: inherit; padding: 6px 24px; border: 1px solid #8888; border-radius: 8px; cursor: pointer; text-decoration: none; color: inherit; display: inline-block; }
 .row { display: flex; gap: 8px; }
+#status { white-space: pre-line; }
+figure { margin: 16px 0; }
+li { overflow-wrap: anywhere; }
+li button { font: inherit; font-size: 13px; }
 .error { color: #dc2626; }
 .note { opacity: .8; }
 img { max-width: 100%; }

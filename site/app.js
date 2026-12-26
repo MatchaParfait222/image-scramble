@@ -2,20 +2,51 @@
   'use strict';
   const $ = (id) => document.getElementById(id);
   const MAX_PIXELS = 16000000; // 手机浏览器的画布上限附近
-  let url = null;
-  let file = null; // 当前图片：来自选择、拖入或粘贴
+  let queue = []; // 待处理的图片：{ file, label }。来自选择、拖入或粘贴，可以分多次添加
+  let urls = [];
+  let busy = false;
 
   function status(message, isError) {
     $('status').textContent = message;
     $('status').classList.toggle('error', !!isError);
   }
 
-  function clear() {
-    $('preview').hidden = true;
-    $('save').hidden = true;
-    if (url) URL.revokeObjectURL(url);
-    url = null;
+  function clearResults() {
+    urls.forEach((u) => URL.revokeObjectURL(u));
+    urls = [];
+    $('results').textContent = '';
+    $('save-all').hidden = true;
     status('');
+  }
+
+  function showQueue() {
+    $('chosen').textContent = queue.length ? `已添加 ${queue.length} 张` : '';
+    $('queue').textContent = '';
+    queue.forEach((item, index) => {
+      const row = document.createElement('li');
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '移除';
+      remove.disabled = busy;
+      remove.addEventListener('click', () => {
+        queue.splice(index, 1);
+        clearResults();
+        showQueue();
+      });
+      row.append(item.label + ' ', remove);
+      $('queue').append(row);
+    });
+    $('clear').hidden = !queue.length;
+    $('clear').disabled = $('scramble').disabled = $('restore').disabled = busy;
+  }
+
+  function add(files, pasted) {
+    if (busy || !files.length) return;
+    for (const file of files) {
+      queue.push({ file, label: pasted ? `剪贴板图片 ${queue.length + 1}` : file.name });
+    }
+    clearResults();
+    showQueue();
   }
 
   // 读取像素；limit 为 true 时把超大图缩小（还原时绝不能缩放）
@@ -41,43 +72,65 @@
     return context.getImageData(0, 0, canvas.width, canvas.height);
   }
 
-  async function run(mode) {
-    clear();
-    if (!file) return status('请先选择一张图片', true);
-    $('scramble').disabled = $('restore').disabled = true;
-    status('处理中…');
-    try {
-      const restoring = mode === 'restore';
-      const out = await Scramble[mode](await read(file, !restoring), $('pass').value);
-      const canvas = document.createElement('canvas');
-      canvas.width = out.width;
-      canvas.height = out.height;
-      canvas.getContext('2d').putImageData(new ImageData(out.data, out.width, out.height), 0, 0);
-      const type = $('png').checked ? 'image/png' : 'image/jpeg';
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, 0.95));
-      if (!blob) throw new Error('图片太大，导出失败');
-      url = URL.createObjectURL(blob);
-      $('preview').src = $('save').href = url;
-      // 文件名不带原名，避免泄露内容
-      $('save').download = `${restoring ? 'restored' : 'img'}-${Date.now()}.${type === 'image/png' ? 'png' : 'jpg'}`;
-      $('preview').hidden = $('save').hidden = false;
-      status(restoring ? '还原完成' : '打乱完成，请保存图片');
-    } catch (error) {
-      status(error.message, true);
-    } finally {
-      $('scramble').disabled = $('restore').disabled = false;
-    }
+  async function convert(file, mode, password, type) {
+    const out = await Scramble[mode](await read(file, mode !== 'restore'), password);
+    const canvas = document.createElement('canvas');
+    canvas.width = out.width;
+    canvas.height = out.height;
+    canvas.getContext('2d').putImageData(new ImageData(out.data, out.width, out.height), 0, 0);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, 0.95));
+    if (!blob) throw new Error('图片太大，导出失败');
+    return blob;
   }
 
-  function choose(f, label) {
-    if (!f) return;
-    file = f;
-    clear();
-    $('chosen').textContent = '已选择：' + (label || f.name);
+  function showResult(blob, name, label) {
+    const url = URL.createObjectURL(blob);
+    urls.push(url);
+    const box = document.createElement('figure');
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = label;
+    const link = document.createElement('a');
+    link.className = 'button save';
+    link.href = url;
+    link.download = name;
+    link.textContent = '保存图片';
+    const caption = document.createElement('figcaption');
+    caption.append(label + ' ', link);
+    box.append(img, caption);
+    $('results').append(box);
+  }
+
+  async function run(mode) {
+    clearResults();
+    if (!queue.length) return status('请先添加图片', true);
+    busy = true;
+    showQueue();
+    const restoring = mode === 'restore';
+    const action = restoring ? '还原' : '打乱';
+    const password = $('pass').value;
+    const type = $('png').checked ? 'image/png' : 'image/jpeg';
+    const stamp = Date.now();
+    const failed = [];
+    for (let i = 0; i < queue.length; i++) {
+      status(`处理中 ${i + 1}/${queue.length}…`);
+      try {
+        const blob = await convert(queue[i].file, mode, password, type);
+        // 文件名不带原名，避免泄露内容
+        const name = `${restoring ? 'restored' : 'img'}-${stamp}-${i + 1}.${type === 'image/png' ? 'png' : 'jpg'}`;
+        showResult(blob, name, queue[i].label);
+      } catch (error) {
+        failed.push(`${queue[i].label}：${error.message}`); // 一张失败不影响其他
+      }
+    }
+    busy = false;
+    showQueue();
+    $('save-all').hidden = urls.length < 2;
+    status(`${action}完成 ${urls.length} 张` + (failed.length ? `，失败 ${failed.length} 张\n${failed.join('\n')}` : ''), failed.length);
   }
 
   $('file').addEventListener('change', () => {
-    choose($('file').files[0]);
+    add([...$('file').files]);
     $('file').value = ''; // 允许再次选择同一个文件
   });
 
@@ -97,15 +150,27 @@
     document.body.classList.remove('over');
     if (!hasFiles(e)) return;
     e.preventDefault();
-    choose(e.dataTransfer.files[0]);
+    add([...e.dataTransfer.files]);
   });
 
   // 粘贴图片；剪贴板里只有文字时不干预（例如往密码框粘贴）
   document.addEventListener('paste', (e) => {
-    const pasted = e.clipboardData.files[0];
-    if (!pasted) return;
+    const files = [...e.clipboardData.files];
+    if (!files.length) return;
     e.preventDefault();
-    choose(pasted, '剪贴板里的图片');
+    add(files, true);
+  });
+
+  $('clear').addEventListener('click', () => {
+    queue = [];
+    clearResults();
+    showQueue();
+  });
+  $('save-all').addEventListener('click', async () => {
+    for (const link of $('results').querySelectorAll('a.save')) {
+      link.click();
+      await new Promise((resolve) => setTimeout(resolve, 300)); // 间隔太短浏览器会漏下载
+    }
   });
   $('scramble').addEventListener('click', () => run('scramble'));
   $('restore').addEventListener('click', () => run('restore'));

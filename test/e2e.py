@@ -44,11 +44,12 @@ with sync_playwright() as p:
     source.write_bytes(base64.b64decode(original))
 
     def run(path, button, target):
+        page.click('#clear') if page.is_visible('#clear') else None
         page.set_input_files('#file', str(path))
         page.click(button)
         expect(page.locator('#status')).to_contain_text('完成', timeout=30000)
         with page.expect_download() as info:
-            page.click('#save')
+            page.click('#results a.save')
         info.value.save_as(work / target)
         return base64.b64encode((work / target).read_bytes()).decode()
 
@@ -61,21 +62,30 @@ with sync_playwright() as p:
         print(ext, '平均像素误差', round(error, 2))
         assert error <= limit, error
         (work / ('mixed.' + ext)).rename(pathlib.Path('shot-mixed.' + ext))
-    # 拖入和粘贴
-    for kind in ('drop', 'paste'):
-        page.reload()
-        page.evaluate("""([kind, data]) => {
-            const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
-            const transfer = new DataTransfer();
-            transfer.items.add(new File([bytes], 'b.png', { type: 'image/png' }));
-            const event = kind === 'drop'
-              ? new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true })
-              : new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true });
-            document.body.dispatchEvent(event);
-        }""", [kind, original])
-        expect(page.locator('#chosen')).to_contain_text('已选择')
-        page.click('#scramble')
-        expect(page.locator('#status')).to_contain_text('打乱完成')
+    # 一次粘贴两张，再拖入两张（其中一个是坏文件），应当累加并逐张处理
+    page.reload()
+    send = """([kind, data, names]) => {
+        const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+        const transfer = new DataTransfer();
+        for (const name of names) {
+          transfer.items.add(new File([name === 'bad.png' ? 'x' : bytes], name, { type: 'image/png' }));
+        }
+        const event = kind === 'drop'
+          ? new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true })
+          : new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true });
+        document.body.dispatchEvent(event);
+    }"""
+    page.evaluate(send, ['paste', original, ['a.png', 'b.png']])
+    page.evaluate(send, ['drop', original, ['c.png', 'bad.png']])
+    expect(page.locator('#chosen')).to_have_text('已添加 4 张')
+    page.click('#scramble')
+    expect(page.locator('#status')).to_contain_text('打乱完成 3 张，失败 1 张', timeout=60000)
+    expect(page.locator('#results figure')).to_have_count(3)
+    downloads = []
+    page.on('download', lambda d: downloads.append(d.suggested_filename))
+    page.click('#save-all')
+    page.wait_for_timeout(2000)
+    assert len(set(downloads)) == 3, downloads
     source.rename('shot-original.png')
     assert not errors, errors
     browser.close()

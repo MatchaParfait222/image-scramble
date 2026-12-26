@@ -11,6 +11,7 @@ DRAW = '''() => {
   g.fillStyle = grad; g.fillRect(0, 0, 900, 600);
   g.fillStyle = '#fde047'; g.beginPath(); g.arc(300, 300, 180, 0, 7); g.fill();
   g.fillStyle = '#111'; g.font = 'bold 160px sans-serif'; g.fillText('HELLO', 380, 340);
+  g.font = '18px sans-serif'; for (let y = 20; y < 600; y += 28) g.fillText('细节测试 The quick brown fox 0123456789', 20, y);
   return c.toDataURL('image/png').split(',')[1];
 }'''
 # 两张图的平均像素误差
@@ -53,41 +54,27 @@ with sync_playwright() as p:
         info.value.save_as(work / target)
         return base64.b64encode((work / target).read_bytes()).decode()
 
-    # 强加密：经过加密、下载、还原后逐字节一致
-    page.fill('#pass', 'password123')
-    run(source, '#scramble', 'sealed.png')
-    run(work / 'sealed.png', '#restore', 'opened.png')
-    assert (work / 'opened.png').read_bytes() == source.read_bytes()
-    (work / 'sealed.png').rename('shot-sealed.png')
-    # 抗压缩、抗缩放加密：用画布模拟聊天软件的缩放和再压缩
+    # 模拟聊天软件：缩小并以较低画质重新压缩
     TRANSFORM = """async ([data, scale, quality]) => {
       const img = await createImageBitmap(await (await fetch('data:image/jpeg;base64,' + data)).blob());
       const c = document.createElement('canvas');
       c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+      g.drawImage(img, 0, 0, c.width, c.height);
       return c.toDataURL('image/jpeg', quality).split(',')[1];
     }"""
-    for method, scale, quality in (('robust', 1, 0.7), ('robust', 0.8, 0.8), ('robust-high', 0.5, 0.7)):
-        page.select_option('#mode', method)
-        sent = run(source, '#scramble', 'robust.jpg')
-        (work / 'received.jpg').write_bytes(base64.b64decode(helper.evaluate(TRANSFORM, [sent, scale, quality])))
-        out = run(work / 'received.jpg', '#restore', 'back.bin')
-        print(method, scale, quality, page.inner_text('#status'), len(base64.b64decode(out)))
-        assert page.locator('#results img').evaluate('i => i.decode().then(() => i.naturalWidth)') > 200
-    (work / 'robust.jpg').rename('shot-robust.jpg')
-    page.select_option('#mode', 'puzzle')
     page.fill('#pass', 'secret')
-    for png, ext, limit in ((False, 'jpg', 6), (True, 'png', 0)):
-        page.set_checked('#png', png)
-        mixed = run(source, '#scramble', 'mixed.' + ext)
-        restored = run(work / ('mixed.' + ext), '#restore', 'restored.' + ext)
-        error = helper.evaluate(DIFF, [original, restored])
-        print(ext, '平均像素误差', round(error, 2))
+    mixed = run(source, '#scramble', 'mixed.jpg')
+    for scale, quality, limit in ((1, 0.92, 4), (1, 0.6, 5), (1, 0.3, 8), (0.75, 0.75, 6), (0.5, 0.75, 8), (0.35, 0.7, 14)):
+        (work / 'received.jpg').write_bytes(base64.b64decode(helper.evaluate(TRANSFORM, [mixed, scale, quality])))
+        out = run(work / 'received.jpg', '#restore', 'restored.jpg')
+        error = helper.evaluate(DIFF, [original, out])
+        print(f'缩放 {scale} 画质 {quality} 平均像素误差 {error:.2f}')
         assert error <= limit, error
-        (work / ('mixed.' + ext)).rename(pathlib.Path('shot-mixed.' + ext))
+        (work / 'restored.jpg').rename(f'shot-restored-{scale}-{quality}.jpg')
+    (work / 'mixed.jpg').rename('shot-mixed.jpg')
     # 一次粘贴两张，再拖入两张（其中一个是坏文件），应当累加并逐张处理
     page.reload()
-    page.select_option('#mode', 'puzzle')
     send = """([kind, data, names]) => {
         const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
         const transfer = new DataTransfer();
@@ -103,7 +90,7 @@ with sync_playwright() as p:
     page.evaluate(send, ['drop', original, ['c.png', 'bad.png']])
     expect(page.locator('#chosen')).to_have_text('已添加 4 张')
     page.click('#scramble')
-    expect(page.locator('#status')).to_contain_text('加密完成 3 张，失败 1 张', timeout=60000)
+    expect(page.locator('#status')).to_contain_text('打乱完成 3 张，失败 1 张', timeout=60000)
     expect(page.locator('#results figure')).to_have_count(3)
     downloads = []
     page.on('download', lambda d: downloads.append(d.suggested_filename))

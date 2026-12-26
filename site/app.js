@@ -1,7 +1,6 @@
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const MAX_PIXELS = 16000000; // 手机浏览器的画布上限附近
   let queue = []; // 待处理的图片：{ file, label }。来自选择、拖入或粘贴，可以分多次添加
   let urls = [];
   let busy = false;
@@ -63,17 +62,15 @@
     }
   }
 
-  // 读取像素；limit 为 true 时把超大图缩小（还原时绝不能缩放）
-  async function read(file, limit) {
+  async function read(file) {
     const img = await load(file);
-    const scale = limit ? Math.min(1, Math.sqrt(MAX_PIXELS / (img.naturalWidth * img.naturalHeight))) : 1;
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.floor(img.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.floor(img.naturalHeight * scale));
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
     const context = canvas.getContext('2d', { willReadFrequently: true });
     context.fillStyle = '#fff'; // 透明部分铺白
     context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(img, 0, 0, canvas.width, canvas.height);
+    context.drawImage(img, 0, 0);
     return context.getImageData(0, 0, canvas.width, canvas.height);
   }
 
@@ -86,43 +83,6 @@
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, 0.92));
     if (!blob) throw new Error('图片太大，导出失败');
     return { blob, ext: type === 'image/png' ? 'png' : 'jpg' };
-  }
-
-  // 解密出的内容可能来自他人：只允许图片类型，扩展名只取字母数字
-  function restored(data, mime, name) {
-    const type = /^image\/[\w.+-]+$/.test(mime) ? mime : 'application/octet-stream';
-    const ext = (/\.([A-Za-z0-9]{1,8})$/.exec(name || '') || [])[1] || (type.split('/')[1] || '').replace(/\W.*/, '') || 'bin';
-    return { blob: new Blob([data], { type }), ext };
-  }
-
-  // 处理一张图，返回结果文件、扩展名和可选的说明
-  async function convert(file, mode, password) {
-    const method = $('mode').value;
-    if (mode === 'restore') { // 自动识别三种方式
-      const sealed = await Seal.decrypt(new Uint8Array(await file.arrayBuffer()), password);
-      if (sealed) return restored(sealed.data, sealed.type, sealed.name);
-      const pixels = await read(file, false);
-      const robust = await Robust.decrypt(pixels, password);
-      if (robust) return restored(robust.data, robust.type);
-      return paint(await Scramble.restore(pixels, password));
-    }
-    if (method === 'strong') {
-      const data = new Uint8Array(await file.arrayBuffer());
-      return { blob: await Seal.encrypt(data, file.name, file.type, password), ext: 'png' };
-    }
-    if (method === 'puzzle') return paint(await Scramble.scramble(await read(file, true), password));
-    if (password.length < 8) throw new Error('加密需要至少 8 个字符的密码');
-    const img = await load(file);
-    const plan = Robust.layout(img.naturalWidth || 512, img.naturalHeight || 512, method === 'robust-high' ? 'high' : 'normal');
-    let content = file;
-    let note = '可原样还原';
-    if (file.size > plan.capacity || !file.type.startsWith('image/')) {
-      const small = await fit(img, plan.capacity);
-      content = small.blob;
-      note = `还原后为 ${small.width}×${small.height}`;
-    }
-    const data = new Uint8Array(await content.arrayBuffer());
-    return { ...(await paint(await Robust.encrypt(data, content.type, password, plan))), note };
   }
 
   function showResult(blob, name, label) {
@@ -150,17 +110,17 @@
     busy = true;
     showQueue();
     const restoring = mode === 'restore';
-    const action = restoring ? '还原' : '加密';
+    const action = restoring ? '还原' : '打乱';
     const password = $('pass').value;
     const stamp = Date.now();
     const failed = [];
     for (let i = 0; i < queue.length; i++) {
       status(`处理中 ${i + 1}/${queue.length}…`);
       try {
-        const { blob, ext, note } = await convert(queue[i].file, mode, password);
+        const { blob, ext } = await paint(await Scramble[mode](await read(queue[i].file), password));
         // 文件名不带原名，避免泄露内容
         const name = `${restoring ? 'restored' : 'img'}-${stamp}-${i + 1}.${ext}`;
-        showResult(blob, name, queue[i].label + (note ? `（${note}）` : ''));
+        showResult(blob, name, queue[i].label);
       } catch (error) {
         failed.push(`${queue[i].label}：${error.message}`); // 一张失败不影响其他
       }
@@ -170,11 +130,6 @@
     $('save-all').hidden = urls.length < 2;
     status(`${action}完成 ${urls.length} 张` + (failed.length ? `，失败 ${failed.length} 张\n${failed.join('\n')}` : ''), failed.length);
   }
-
-  $('mode').addEventListener('change', () => {
-    $('png-option').hidden = $('mode').value === 'strong';
-    clearResults();
-  });
 
   $('file').addEventListener('change', () => {
     add([...$('file').files]);
